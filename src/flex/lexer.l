@@ -5,7 +5,7 @@
 #include <string.h>
 
 #ifdef WITH_PARSER
-#include "lexer.h"
+#include "flex/lexer.h"
 #include "parser.h"
 #else
 /* 单独运行 flex 和 gcc 时不需要先生成 Bison 头文件。 */

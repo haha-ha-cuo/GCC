@@ -1,5 +1,7 @@
-#include "ast.hpp"
-#include "lexer.h"
+#include "IRGenerator/IRGenerator.h"
+#include "SemanticAnalyzer/SemanticAnalyzer.h"
+#include "bison/ast.hpp"
+#include "flex/lexer.h"
 #include "parser.h"
 
 #include <cstdio>
@@ -19,15 +21,23 @@ static void printTree(const AstNode &node, int depth = 0) {
 
 int main(int argc, char **argv) {
     const char *path = nullptr;
-    bool lexerOnly = false;
+    enum class Mode { Lexer, Ast, Symbols, Semantic, IR };
+    Mode mode = Mode::Ast;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
         if (arg == "--lexer") {
-            lexerOnly = true;
+            mode = Mode::Lexer;
         } else if (arg == "--ast") {
-            lexerOnly = false;
+            mode = Mode::Ast;
+        } else if (arg == "--symbols") { // 符号表
+            mode = Mode::Symbols;
+        } else if (arg == "--semantic") { // 语义检查
+            mode = Mode::Semantic;
+        } else if (arg == "--ir") {
+            mode = Mode::IR;
         } else if (arg == "--help" || path || arg.empty() || arg.front() == '-') {
-            std::cerr << "Usage: " << argv[0] << " [--lexer | --ast] [input.c]\n";
+            std::cerr << "Usage: " << argv[0]
+                      << " [--lexer | --ast | --symbols | --semantic | --ir] [input.c]\n";
             return arg == "--help" ? 0 : 1;
         } else {
             path = argv[i];
@@ -41,15 +51,31 @@ int main(int argc, char **argv) {
     }
 
     int result;
-    if (lexerOnly) {
+    if (mode == Mode::Lexer) {
         result = dumpTokens();
     } else {
         SyntaxTree tree;
         result = yyparse(&tree);
-        if (result == 0 && errorCount == 0) {
+        if (result != 0 || errorCount != 0) {
+            result = 1;
+        } else if (mode == Mode::Ast) {
             printTree(*tree.root);
         } else {
-            result = 1;
+            SemanticAnalyzer analyzer(tree);
+            if (!analyzer.analyze()) {
+                result = 1;
+            } else if (mode == Mode::Symbols) {
+                analyzer.symbolTable().print(std::cout);
+            } else if (mode == Mode::IR) {
+                IRGenerator generator(tree, analyzer.symbolTable());
+                if (generator.generate()) {
+                    generator.print(std::cout);
+                } else {
+                    result = 1;
+                }
+            } else {
+                std::cout << "Semantic analysis passed.\n";
+            }
         }
     }
     if (path) {

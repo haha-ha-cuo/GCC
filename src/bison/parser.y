@@ -1,6 +1,6 @@
 %{
-#include "ast.hpp"
-#include "lexer.h"
+#include "bison/ast.hpp"
+#include "flex/lexer.h"
 
 static int yylex(SyntaxTree *tree);
 static void yyerror(SyntaxTree *tree, const char *message);

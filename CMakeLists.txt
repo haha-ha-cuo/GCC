@@ -10,7 +10,19 @@ bison_target(Parser src/bison/parser.y "${CMAKE_CURRENT_BINARY_DIR}/parser.cpp"
 flex_target(Lexer src/flex/lexer.l "${CMAKE_CURRENT_BINARY_DIR}/lexer.c")
 add_flex_bison_dependency(Lexer Parser)
 
-add_executable(GCC main.cpp ${BISON_Parser_OUTPUTS} ${FLEX_Lexer_OUTPUTS})
+add_executable(GCC main.cpp ${BISON_Parser_OUTPUTS} ${FLEX_Lexer_OUTPUTS}
+    src/SemanticAnalyzer/SemanticAnalyzer.cpp
+    src/SemanticAnalyzer/TypeCheck.cpp
+    src/SemanticAnalyzer/SymbolTable.cpp
+    src/IRGenerator/IRGenerator.cpp
+    src/IRGenerator/Quadruple.cpp
+    include/flex/lexer.h
+    include/bison/ast.hpp
+    include/SemanticAnalyzer/DataType.h
+    include/SemanticAnalyzer/SemanticAnalyzer.h
+    include/SemanticAnalyzer/SymbolTable.h
+    include/IRGenerator/IRGenerator.h
+    include/IRGenerator/Quadruple.h)
 target_include_directories(GCC PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(GCC PRIVATE WITH_PARSER)
 target_compile_features(GCC PRIVATE cxx_std_17)
@@ -61,4 +73,35 @@ if(BUILD_TESTING)
 
     add_test(NAME parser_invalid COMMAND GCC "${CMAKE_CURRENT_SOURCE_DIR}/ctest/invalid.c")
     set_tests_properties(parser_invalid PROPERTIES WILL_FAIL TRUE)
+
+    add_test(NAME symbols_scopes COMMAND GCC --symbols "${CMAKE_CURRENT_SOURCE_DIR}/ctest/symbols.c")
+    string(CONCAT expected_scopes
+        "total +int +variable +1 +0:global.*"
+        "limit +int +parameter +3 +1:accumulate.*"
+        "limit +int +variable +6 +2:block.*"
+        "i +int +variable +9 +3:for.*"
+        "value +int +variable +10 +4:block.*"
+        "i +int +variable +13 +1:accumulate")
+    set_tests_properties(symbols_scopes PROPERTIES PASS_REGULAR_EXPRESSION "${expected_scopes}")
+
+    add_test(NAME symbols_duplicate COMMAND GCC --symbols "${CMAKE_CURRENT_SOURCE_DIR}/ctest/duplicate.c")
+    set_tests_properties(symbols_duplicate PROPERTIES WILL_FAIL TRUE)
+
+    add_test(NAME semantic_valid COMMAND GCC --semantic "${CMAKE_CURRENT_SOURCE_DIR}/ctest/semantic.c")
+    add_test(NAME semantic_io COMMAND GCC --semantic "${CMAKE_CURRENT_SOURCE_DIR}/ctest/parser.c")
+    foreach(sample IN ITEMS undeclared type_errors)
+        add_test(NAME semantic_${sample} COMMAND "${CMAKE_COMMAND}"
+            "-DAPP=$<TARGET_FILE:GCC>" "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/ctest/${sample}.c"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/ctest/check_semantic.cmake")
+    endforeach()
+
+    function(add_ir_test name sample)
+        add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}"
+            "-DAPP=$<TARGET_FILE:GCC>" "-DSAMPLE=${sample}" ${ARGN}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/ctest/check_ir.cmake")
+    endfunction()
+    add_ir_test(ir_scopes ir)
+    add_ir_test(ir_arithmetic ir_arithmetic)
+    add_ir_test(ir_semantic_error undeclared "-DEXPECT_ERROR=Semantic error at line 2: undeclared variable")
+    add_ir_test(ir_unsupported symbols "-DEXPECT_ERROR=IR error at line 9: unsupported For")
 endif()

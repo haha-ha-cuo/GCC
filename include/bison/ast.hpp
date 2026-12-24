@@ -1,7 +1,11 @@
 #pragma once
 
+#include "SemanticAnalyzer/DataType.h"
+
+#include <cstddef>
 #include <deque>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,6 +14,9 @@ struct AstNode {
     int line;
     std::string value;
     std::vector<AstNode *> children;
+    DataType inferredType = DataType::Unknown;
+    // 语义分析绑定声明及其引用。作用域退出后仍可通过 ID 访问对应符号。
+    std::optional<std::size_t> symbolId = std::nullopt;
 
     AstNode *append(AstNode *child) {
         children.push_back(child);

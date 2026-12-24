@@ -2,7 +2,7 @@
 
 编译原理课程设计，使用 Flex 识别词法单元（Token），用 GNU Bison 解析语法，并用 C++17 构建抽象语法树（AST）。输入一份 C 源文件，默认输出带源码行号的 AST。加上 `--lexer` 可以单独查看 Token 序列。
 
-当前实现到语法分析阶段。程序不会执行输入代码，也暂未实现符号表、类型检查、中间代码生成、优化和汇编输出。
+使用 `--semantic` 检查重复声明、未声明引用和类型错误。通过语义检查后，`--symbols` 可以打印符号表，`--ir` 可以生成声明、赋值和算术表达式的四元式。程序不会执行输入代码，暂未实现优化和汇编输出。
 
 ## 参考资料与实现说明
 
@@ -39,9 +39,12 @@ CLion 的配置保存在本机。要复现上述 Release 构建，请先将 LLVM
 cmake --build cmake-build-debug --target GCC
 .\cmake-build-debug\GCC.exe --lexer .\ctest\test.p
 .\cmake-build-debug\GCC.exe --ast .\ctest\parser.c
+.\cmake-build-debug\GCC.exe --symbols .\ctest\symbols.c
+.\cmake-build-debug\GCC.exe --semantic .\ctest\semantic.c
+.\cmake-build-debug\GCC.exe --ir .\ctest\ir.c
 ```
 
-命令格式为 `GCC.exe [--lexer | --ast] [input.c]`。省略模式时默认使用 `--ast`，省略文件时从标准输入读取。直接运行后若控制台一直等待输入，请检查是否设置了文件参数。分析成功返回 `0`，文件打开失败、词法或语法错误返回 `1`。诊断信息写入标准错误流。
+命令格式为 `GCC.exe [--lexer | --ast | --symbols | --semantic | --ir] [input.c]`。省略模式时默认使用 `--ast`，省略文件时从标准输入读取。直接运行后若控制台一直等待输入，请检查是否设置了文件参数。分析成功返回 `0`，文件打开失败或当前模式检测到错误时返回 `1`。诊断信息写入标准错误流。
 
 ### 从 Token 到语法树
 
@@ -76,7 +79,70 @@ Program  [line 1]
 
 `Binary *` 是 `Binary +` 的右子节点，因此解析结果对应 `2 + (3 * 4)`。每层缩进两个空格，方括号标注节点所在的源文件行号。
 
-### 检查错误
+### 查看符号表
+
+对 [symbols.c](ctest/symbols.c) 使用 `--symbols`，可以看到按声明顺序编号的函数、形参和变量。函数的 Type 列表示返回类型，Line 对应名称出现的行号，Scope 由作用域编号和名称组成。
+
+```text
+ID    Name        Type    Kind        Line    Scope
+0     total       int     variable    1       0:global
+1     accumulate  int     function    3       0:global
+2     limit       int     parameter   3       1:accumulate
+3     sum         int     variable    4       1:accumulate
+4     step        int     variable    4       1:accumulate
+5     limit       int     variable    6       2:block
+6     i           int     variable    9       3:for
+7     value       int     variable    10      4:block
+8     i           int     variable    13      1:accumulate
+```
+
+第 6 行的 `limit` 只在内层块中遮蔽同名形参。第 9 行的 `i` 在退出 `for` 时离开作用域，因此第 13 行可以再次声明 `i`。退出作用域后，符号仍保留在表中供查看。
+
+当前子集要求同一作用域中的名字只能声明一次。形参与函数体最外层共享作用域，因此对 [duplicate.c](ctest/duplicate.c) 运行 `--symbols` 会报告重复声明，并指出两次声明的行号。默认的 `--ast` 只检查词法和语法。
+
+### 语义检查
+
+在 CLion 的 **Program arguments** 中填入 `--semantic ctest/semantic.c`，通过时会看到 `Semantic analysis passed.`。也可以在 PowerShell 中试一行错误代码。
+
+```powershell
+'int main() { int a = "abc"; b = a + 1; return 0; }' | .\cmake-build-debug\GCC.exe --semantic
+```
+
+```text
+Semantic error at line 1: initialization of 'a': expected int, got string
+Semantic error at line 1: undeclared variable 'b'
+```
+
+`SemanticAnalyzer::visit` 进入节点时登记声明，离开节点时根据子表达式推导类型。分析后可以在调试器中查看表达式节点的 `inferredType`。子表达式出错时标为 `Error`，父表达式跳过依赖该类型的检查，其他语句继续分析。
+
+- **名字和作用域**。按源码顺序从内向外查找变量和函数。支持递归调用，其他自定义函数须先定义再调用。离开代码块或 `for` 循环后，内部声明的名字不再可见。
+- **表达式**。变量和具名形参只能声明为 `int`。小数和科学计数法常量按 `double` 推导，初始化、赋值、普通传参和返回允许数值隐式转换。条件和一般运算要求数值，`%`、按位与和异或要求整数。自增、自减、取地址要求操作数是整数变量。
+- **函数**。检查实参数量、类型及每条 `return` 的返回值。`void` 函数可以单独调用，不能把结果赋给变量。暂不分析变量是否已初始化或所有执行路径是否都返回。
+- **内置输入输出**。`scanf` 支持 `%d`、`%i`，要求传入整数地址，如 `scanf("%d", &x)`。`printf` 支持 `%d`、`%i`、`%c`、`%f`、`%s`。两者都支持 `%%`，暂不支持宽度、精度等格式修饰。
+
+### 生成四元式
+
+在 CLion 的 **Program arguments** 中填入 `--ir ctest/ir.c`，可以查看[示例程序](ctest/ir.c)的[完整输出](ctest/ir.expected)。也可以在 PowerShell 中直接测试表达式。
+
+```powershell
+'int a = 2; int b = 3; int c = a + b * 4;' | .\cmake-build-debug\GCC.exe --ir
+```
+
+```text
+(=, 2, _, a#0)
+(=, 3, _, b#1)
+(*, b#1, 4, t1)
+(+, a#0, t1, t2)
+(=, t2, _, c#2)
+```
+
+每行依次表示 `(操作符, 操作数1, 操作数2, 结果)`，`_` 表示空位。生成器先计算乘法，把结果放进临时变量 `t1`，再计算加法并把 `t2` 赋给 `c#2`。名字后的编号对应 `--symbols` 的 ID 列。语义分析把编号写入标识符节点的 `symbolId`，即使离开作用域，生成器也能区分同名变量。
+
+- 有初值的声明直接生成赋值，无初值的声明生成 `decl`。支持连续赋值、算术运算、按位与和异或、一元正负号及前后缀自增自减。数值转换用 `cast` 表示。
+- `func` 和 `end` 标记函数边界，`param` 标记形参，`return` 记录返回值。可以通过 `IRGenerator::quadruples()` 读取生成的四元式序列。
+- 当前 `--ir` 只支持顺序执行的代码。遇到分支、循环、关系和逻辑运算、取地址或函数调用（包括输入输出）时，会报告所在行并返回 `1`，不会打印部分结果。这些语法仍可用 `--ast` 或 `--semantic` 分析。
+
+### 语法错误
 
 [invalid.c](ctest/invalid.c) 第 3 行的 `a = a + ;` 缺少右操作数。执行下面的命令，程序会报告错误并返回 `1`。
 
@@ -97,17 +163,24 @@ Line 3: syntax error, unexpected ;
 | 表达式 | 赋值、算术、取余、关系比较、逻辑运算、按位与、按位异或 `^`、取地址、前后缀自增与自减 |
 | 词法 | 标识符、十进制和十六进制数、小数、科学计数法、字符串、单行与多行注释 |
 
-语法分析要求文件顶层是变量声明或函数定义。单独的赋值和循环请放进函数体。`printf` 和 `scanf` 按函数调用解析，无需向测试程序输入数据。暂不支持 `#include` 等预处理指令、数组、结构体和指针声明。语法通过也不会检查变量是否已经声明。
+语法分析要求文件顶层是变量声明或函数定义。单独的赋值和循环请放进函数体。`printf` 和 `scanf` 按函数调用解析，无需向测试程序输入数据。暂不支持 `#include` 等预处理指令、数组、结构体和指针声明。
 
 ## 源码导航
+
+`include/` 下的头文件和 `src/` 下的实现按模块对应。引用手写头文件时从模块目录写起，例如 `#include "IRGenerator/IRGenerator.h"`。Bison 生成的 `parser.h` 位于构建目录。
 
 | 文件 | 职责 |
 | --- | --- |
 | [main.cpp](main.cpp) | 选择运行模式、打开输入、调用解析器并打印 AST |
 | [src/flex/lexer.l](src/flex/lexer.l) | 定义词法规则、处理注释、跟踪行号，提供独立的 Token 输出模式 |
-| [include/lexer.h](include/lexer.h) | 声明 C 扫描器与 C++ 解析器共享的接口 |
+| [include/flex/lexer.h](include/flex/lexer.h) | 声明 C 扫描器与 C++ 解析器共享的接口 |
 | [src/bison/parser.y](src/bison/parser.y) | 定义文法和运算符优先级，在归约时创建 AST 节点 |
-| [include/ast.hpp](include/ast.hpp) | 管理节点的生命周期，保存节点类型、值、行号和子节点 |
+| [include/bison/ast.hpp](include/bison/ast.hpp) | 管理节点的生命周期，保存节点类型、值、行号、子节点和符号绑定 |
+| [SemanticAnalyzer.h](include/SemanticAnalyzer/SemanticAnalyzer.h) 和 [SemanticAnalyzer.cpp](src/SemanticAnalyzer/SemanticAnalyzer.cpp) | 深度优先遍历 AST，登记声明、检查语句并维护作用域 |
+| [DataType.h](include/SemanticAnalyzer/DataType.h) 和 [TypeCheck.cpp](src/SemanticAnalyzer/TypeCheck.cpp) | 定义类型，解析标识符，检查运算、类型转换和函数调用 |
+| [SymbolTable.h](include/SemanticAnalyzer/SymbolTable.h) 和 [SymbolTable.cpp](src/SemanticAnalyzer/SymbolTable.cpp) | 用作用域栈管理当前可见的名称，按声明顺序保留所有符号 |
+| [Quadruple.h](include/IRGenerator/Quadruple.h) 和 [Quadruple.cpp](src/IRGenerator/Quadruple.cpp) | 定义四元式及其打印格式 |
+| [IRGenerator.h](include/IRGenerator/IRGenerator.h) 和 [IRGenerator.cpp](src/IRGenerator/IRGenerator.cpp) | 按源码顺序处理语句，按后序生成表达式中间代码 |
 
 ## 测试与格式化
 
@@ -117,7 +190,9 @@ ctest --output-on-failure
 Pop-Location
 ```
 
-CTest 包含三个用例。[`test.p`](ctest/test.p) 是词法测试片段，只用于 `--lexer`。[`parser.c`](ctest/parser.c) 覆盖输入输出调用、循环和条件分支。[`invalid.c`](ctest/invalid.c) 验证解析器能拒绝错误输入，程序返回失败时该测试通过。
+CTest 包含 13 个用例，覆盖词法、语法、作用域、重复声明、语义检查和四元式生成。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c) 和 [type_errors.c](ctest/type_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
+
+[ir.c](ctest/ir.c) 和 [ir_arithmetic.c](ctest/ir_arithmetic.c) 的输出与同名 `.expected` 文件逐行比对。另外两个用例确认语义错误或暂不支持的语句不会产生部分四元式。
 
 CMake 找到 `clang-format` 后会提供以下两个可选目标。它们使用 [.clang-format](.clang-format) 中的规则，只处理手写的 C/C++ 文件，跳过词法和文法规则、生成文件及测试输入。
 
