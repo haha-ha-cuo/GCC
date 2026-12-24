@@ -1,0 +1,48 @@
+# CLion and local CMake settings
+/.idea/
+/CMakeUserPresets.json
+
+# CMake and Ninja build output
+/cmake-build-*/
+/build/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/compile_commands.json
+/CTestTestfile.cmake
+/Testing/
+/build.ninja
+/.ninja_log
+/.ninja_deps
+
+# Flex and Bison output generated beside the sources
+lex.yy.c
+lex.yy.cc
+lex.yy.cpp
+*.tab.c
+*.tab.cc
+*.tab.cpp
+*.tab.h
+*.tab.hh
+*.tab.hpp
+/bison/*.output
+/parser.output
+/y.output
+
+# Compiled files and debug symbols
+*.o
+*.obj
+*.exe
+*.dll
+*.a
+*.lib
+*.so
+*.dylib
+*.pdb
+*.ilk
+
+# Word lock files and OS metadata
+~$*.docx
+~$*.doc
+Thumbs.db
+.DS_Store
