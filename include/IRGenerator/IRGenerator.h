@@ -37,8 +37,10 @@ class IRGenerator {
     void generateWhile(const AstNode &node);
     void generateDoWhile(const AstNode &node);
     void generateFor(const AstNode &node);
+    std::string generateCall(const AstNode &node, bool useResult);
+    static bool mayModifyVariables(const AstNode &node);
     std::string generateExpression(const AstNode &node);
-    std::string generateAs(const AstNode &node, DataType target);
+    std::string generateAs(const AstNode &node, DataType target, bool preserveValue = false);
     void generateCondition(const AstNode &node, const std::string &trueLabel,
                            const std::string &falseLabel);
     std::string generateLogicalValue(const AstNode &node);

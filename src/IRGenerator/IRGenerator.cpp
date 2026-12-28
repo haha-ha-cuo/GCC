@@ -92,6 +92,8 @@ void IRGenerator::visit(const AstNode &node, const LoopTargets *loop) {
                                      " outside a loop");
         }
         emit("jmp", "_", "_", node.kind == "Break" ? loop->breakLabel : loop->continueLabel);
+    } else if (node.kind == "Call") {
+        generateCall(node, false);
     } else if (node.kind == "Return") {
         // 当前文法中只有 int 函数可以带返回值。
         const auto &value = *children[0];
@@ -102,14 +104,40 @@ void IRGenerator::visit(const AstNode &node, const LoopTargets *loop) {
     }
 }
 
-std::string IRGenerator::generateAs(const AstNode &node, DataType target) {
-    const auto value = generateExpression(node);
-    if (node.inferredType == target) {
-        return value;
+bool IRGenerator::mayModifyVariables(const AstNode &node) {
+    if (node.kind == "Call" || node.kind == "Assign" || node.kind == "Prefix" ||
+        node.kind == "Postfix") {
+        return true;
     }
-    const auto temp = newTemp();
-    emit("cast", value, typeName(target), temp);
-    return temp;
+    for (const auto *child : node.children) {
+        if (mayModifyVariables(*child)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 下列表达式直接返回变量的位置。后续调用可能改变该位置的值。
+static bool yieldsVariable(const AstNode &node) {
+    if (node.kind == "Unary" && node.value == "+") {
+        return yieldsVariable(*node.children[0]);
+    }
+    return node.kind == "Identifier" || node.kind == "Assign" || node.kind == "Prefix";
+}
+
+std::string IRGenerator::generateAs(const AstNode &node, DataType target, bool preserveValue) {
+    const auto value = generateExpression(node);
+    if (node.inferredType != target) {
+        const auto temp = newTemp();
+        emit("cast", value, typeName(target), temp);
+        return temp;
+    }
+    if (preserveValue && yieldsVariable(node)) {
+        const auto temp = newTemp();
+        emit("=", value, "_", temp);
+        return temp;
+    }
+    return value;
 }
 
 // 条件上下文只需要两个跳转目标。嵌套的逻辑运算可以直接共享外层目标。
@@ -161,8 +189,11 @@ std::string IRGenerator::generateLogicalValue(const AstNode &node) {
 std::string IRGenerator::generateExpression(const AstNode &node) {
     const auto &children = node.children;
     const auto &op = node.value;
-    if (node.kind == "Number") {
+    if (node.kind == "Number" || node.kind == "String") {
         return node.value;
+    }
+    if (node.kind == "Call") {
+        return generateCall(node, true);
     }
     if (node.kind == "Identifier") {
         return symbolName(node);
@@ -180,11 +211,18 @@ std::string IRGenerator::generateExpression(const AstNode &node) {
         const bool useDouble = children[0]->inferredType == DataType::Double ||
                                children[1]->inferredType == DataType::Double;
         const auto operandType = useDouble ? DataType::Double : DataType::Int;
-        const auto left = generateAs(*children[0], operandType);
+        const auto left =
+            generateAs(*children[0], operandType,
+                       yieldsVariable(*children[0]) && mayModifyVariables(*children[1]));
         const auto right = generateAs(*children[1], operandType);
         const auto temp = newTemp();
         emit(op, left, right, temp);
         return temp;
+    }
+    if (node.kind == "Unary" && op == "&") {
+        const auto address = newTemp();
+        emit("addr", symbolName(*children[0]), "_", address);
+        return address;
     }
     if (node.kind == "Unary" && (op == "+" || op == "-" || op == "!")) {
         const auto operand = generateExpression(*children[0]);

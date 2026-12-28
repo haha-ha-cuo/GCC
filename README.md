@@ -2,7 +2,7 @@
 
 编译原理课程设计，使用 Flex 识别词法单元（Token），用 GNU Bison 解析语法，并用 C++17 构建抽象语法树（AST）。输入一份 C 源文件，默认输出带源码行号的 AST。加上 `--lexer` 可以单独查看 Token 序列。
 
-使用 `--semantic` 检查重复声明、未声明引用、类型错误和循环外的跳转。通过语义检查后，`--symbols` 可以打印符号表，`--ir` 可以为声明、赋值、表达式、分支和循环生成四元式。程序不会执行输入代码，暂未实现优化和汇编输出。
+使用 `--semantic` 检查重复声明、未声明引用、类型错误和循环外的跳转。通过语义检查后，`--symbols` 打印符号表，`--ir` 输出原始四元式，`--opt` 输出优化后的四元式。程序不会执行输入代码，暂未实现汇编输出。
 
 ## 参考资料与实现说明
 
@@ -43,9 +43,12 @@ cmake --build cmake-build-debug --target GCC
 .\cmake-build-debug\GCC.exe --semantic .\ctest\semantic.c
 .\cmake-build-debug\GCC.exe --ir .\ctest\ir.c
 .\cmake-build-debug\GCC.exe --ir .\ctest\ir_control.c
+.\cmake-build-debug\GCC.exe --ir .\ctest\ir_calls.c
+.\cmake-build-debug\GCC.exe --ir .\ctest\ir_io.c
+.\cmake-build-debug\GCC.exe --opt .\ctest\optimize.c
 ```
 
-命令格式为 `GCC.exe [--lexer | --ast | --symbols | --semantic | --ir] [input.c]`。省略模式时默认使用 `--ast`，省略文件时从标准输入读取。直接运行后若控制台一直等待输入，请检查是否设置了文件参数。分析成功返回 `0`，文件打开失败或当前模式检测到错误时返回 `1`。诊断信息写入标准错误流。
+命令格式为 `GCC.exe [--lexer | --ast | --symbols | --semantic | --ir | --opt] [input.c]`。省略模式时默认使用 `--ast`，省略文件时从标准输入读取。直接运行后若控制台一直等待输入，请检查是否设置了文件参数。分析成功返回 `0`，文件打开失败或当前模式检测到错误时返回 `1`。诊断信息写入标准错误流。
 
 ### 从 Token 到语法树
 
@@ -141,7 +144,7 @@ Semantic error at line 1: undeclared variable 'b'
 
 - 有初值的声明直接生成赋值，无初值的声明生成 `decl`。支持连续赋值、算术运算、按位与和异或、一元正负号及前后缀自增自减。数值转换用 `cast` 表示。
 - `func` 和 `end` 标记函数边界，`param` 标记形参，`return` 记录返回值。可以通过 `IRGenerator::quadruples()` 读取生成的四元式序列。
-- 遇到取地址或函数调用（包括输入输出）时，`--ir` 会报告所在行并返回 `1`，不会打印部分结果。这些语法仍可用 `--ast` 或 `--semantic` 分析。
+- 如果语义检查失败，`--ir` 会报告错误并返回 `1`，不会打印部分结果。
 
 ### 关系运算与短路求值
 
@@ -173,6 +176,64 @@ Semantic error at line 1: undeclared variable 'b'
 | `for` | 初始化一次，随后重复判断条件、执行循环体、执行步进表达式 | 步进表达式，省略步进时直接判断条件 |
 
 用 `--ir ctest/ir_nested.c` 查看[嵌套循环](ctest/ir_nested.c)。内层 `for (;;)` 省略了条件，默认一直执行，直到 `break` 跳出内层循环。每一层循环都有自己的跳转目标，退出内层后，外层的 `break` 和 `continue` 仍指向外层目标。语义分析会拒绝[循环外的跳转](ctest/loop_errors.c)。
+
+### 函数调用和输入输出
+
+在 CLion 的 **Program arguments** 中填入 `--ir ctest/ir_calls.c`，对照[源码](ctest/ir_calls.c)和[四元式](ctest/ir_calls.expected)查看递归、嵌套调用和实参类型转换。形参按定义顺序登记，实参序号从 1 开始。
+
+| 四元式 | 含义 |
+| --- | --- |
+| `(param, int, _, a#1)` | 函数定义中声明一个整数形参 |
+| `(addr, x#4, _, t2)` | 取变量的地址，保存到临时变量 |
+| `(arg, t2, 2, _)` | 将 `t2` 的值作为第 2 个实参 |
+| `(call, add#0, 2, t6)` | 调用用户函数，接收 2 个实参，返回值写入 `t6` |
+| `(call, printf, 3, _)` | 调用内置函数，实参数量包含格式串，丢弃返回值 |
+
+本项目选择从左到右计算实参。以 `pair(x, change())` 为例，生成器先保存 `x` 的值，再调用可能修改 `x` 的 `change()`，最后连续生成属于 `pair` 的两条 `arg` 和一条 `call`。普通函数按形参类型生成必要的 `cast`。返回值参与计算时用临时变量接收，单独的调用语句和 `void` 调用用 `_` 表示无需接收返回值。
+
+用 `--ir ctest/ir_io.c` 查看[输入输出示例](ctest/ir_io.c)。其中 `if (scanf("%d %i", &x, &y) != 2) return 1;` 会先传入格式串和两个变量的地址，再判断成功读入的项数。
+
+```text
+(addr, x#4, _, t2)
+(addr, y#5, _, t3)
+(arg, "%d %i", 1, _)
+(arg, t2, 2, _)
+(arg, t3, 3, _)
+(call, scanf, 3, t4)
+(!=, t4, 2, t5)
+```
+
+`printf` 和 `scanf` 使用与普通函数相同的调用形式。内置函数直接使用名字，用户定义的同名函数带符号 ID。字符串保留源码中的引号和转义字符。使用 `--ir ctest/parser.c` 可以查看包含输入、循环、分支和输出的[完整四元式](ctest/parser.expected)，生成时无需向 `scanf` 输入数据。
+
+### 优化四元式
+
+在 CLion 的 **Program arguments** 中分别填写 `--ir ctest/optimize.c` 和 `--opt ctest/optimize.c`，对比[同一份源码](ctest/optimize.c)的两次输出。也可以在项目根目录运行以下命令。
+
+```powershell
+.\cmake-build-debug\GCC.exe --ir  .\ctest\optimize.c
+.\cmake-build-debug\GCC.exe --opt .\ctest\optimize.c
+```
+
+示例中 `simplify` 的函数体最后只需一次加法和一条返回指令。保留原来的临时变量编号，方便与优化前的输出对应。
+
+```text
+(func, int, _, simplify#0)
+(param, int, _, x#1)
+(+, x#1, 10, t7)
+(return, t7, _, _)
+(end, _, _, simplify#0)
+```
+
+| 优化 | 示例中的变化 |
+| --- | --- |
+| 常量折叠 | 先计算 `3 * 4`，再把 `2 + 12` 折叠为 `14` |
+| 常量传播 | 将 `a` 的已知值传给 `b = a - 4`，再将 `b` 的值 `10` 传给返回表达式 |
+| 代数化简 | 将 `(x + 0) * 1` 化简为 `x`，将整数运算 `x * 0` 化简为 `0` |
+| 删除无用代码 | 删除没有被读取的局部赋值、计算它们的临时指令，以及 `if (0)` 中不可达的输出语句 |
+
+优化器按标签和跳转划分基本块。在分支汇合处，只传播各条到达路径上一致的值。循环需要反复检查回边，直到基本块入口的已知值稳定。随后从后往前分析哪些值还会被读取，清理无用指令和多余跳转。重复上述步骤，直到四元式不再变化。
+
+整数按 32 位有符号数处理。除零、整数溢出或不确定安全的除法保留原运算。优化器不会删除可达的函数调用和全局写入。调用后会清除全局变量以及取过地址的变量的已知值，以免沿用 `scanf` 等调用之前的旧值。当前按函数分别分析，不执行函数内联。
 
 ### 语法错误
 
@@ -214,6 +275,9 @@ Line 3: syntax error, unexpected ;
 | [Quadruple.h](include/IRGenerator/Quadruple.h) 和 [Quadruple.cpp](src/IRGenerator/Quadruple.cpp) | 定义四元式及其打印格式 |
 | [IRGenerator.h](include/IRGenerator/IRGenerator.h) 和 [IRGenerator.cpp](src/IRGenerator/IRGenerator.cpp) | 按源码顺序处理语句，生成表达式四元式和短路跳转 |
 | [ControlFlow.cpp](src/IRGenerator/ControlFlow.cpp) | 为分支和循环生成标签与跳转，向循环体传递 `break` 和 `continue` 的目标 |
+| [FunctionCall.cpp](src/IRGenerator/FunctionCall.cpp) | 计算实参，生成参数传递、普通函数调用及内置输入输出调用 |
+| [Optimizer.h](include/Optimizer/Optimizer.h) 和 [Optimizer.cpp](src/Optimizer/Optimizer.cpp) | 构建基本块，传播已知值，分析变量活跃性，删除不可达代码和无用赋值 |
+| [ConstantFolding.cpp](src/Optimizer/ConstantFolding.cpp) | 折叠常量运算、类型转换和条件跳转，化简整数表达式 |
 
 ## 测试与格式化
 
@@ -223,9 +287,11 @@ ctest --output-on-failure
 Pop-Location
 ```
 
-CTest 包含 18 个用例，覆盖词法、语法、作用域、重复声明、语义检查和四元式生成。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c)、[type_errors.c](ctest/type_errors.c) 和 [loop_errors.c](ctest/loop_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
+CTest 包含 26 个用例，覆盖词法、语法、作用域、重复声明、语义检查、四元式生成和优化。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c)、[type_errors.c](ctest/type_errors.c) 和 [loop_errors.c](ctest/loop_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
 
-四元式测试将 [ir.c](ctest/ir.c)、[ir_arithmetic.c](ctest/ir_arithmetic.c)、[ir_relations.c](ctest/ir_relations.c)、[ir_logic.c](ctest/ir_logic.c)、[ir_control.c](ctest/ir_control.c) 和 [ir_nested.c](ctest/ir_nested.c) 的输出与同名 `.expected` 文件逐行比对。另外两个用例确认语义错误或暂不支持的语句不会产生部分四元式。
+四元式测试将 `ctest/ir*.c` 和 [parser.c](ctest/parser.c) 的输出与同名 `.expected` 文件逐行比对，覆盖运算、控制流、嵌套调用、参数转换、取地址和格式化输入输出。另外两个用例确认未声明引用和实参类型错误不会产生部分四元式。
+
+优化测试覆盖[四种基本优化](ctest/optimize.c)、[分支与循环](ctest/opt_flow.c)、[函数副作用和输入输出](ctest/opt_effects.c)、[数值边界](ctest/opt_numbers.c)，并检查语义错误能否阻止优化输出。
 
 CMake 找到 `clang-format` 后会提供以下两个可选目标。它们使用 [.clang-format](.clang-format) 中的规则，只处理手写的 C/C++ 文件，跳过词法和文法规则、生成文件及测试输入。
 

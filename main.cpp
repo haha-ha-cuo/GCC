@@ -1,4 +1,5 @@
 #include "IRGenerator/IRGenerator.h"
+#include "Optimizer/Optimizer.h"
 #include "SemanticAnalyzer/SemanticAnalyzer.h"
 #include "bison/ast.hpp"
 #include "flex/lexer.h"
@@ -21,7 +22,7 @@ static void printTree(const AstNode &node, int depth = 0) {
 
 int main(int argc, char **argv) {
     const char *path = nullptr;
-    enum class Mode { Lexer, Ast, Symbols, Semantic, IR };
+    enum class Mode { Lexer, Ast, Symbols, Semantic, IR, Optimized };
     Mode mode = Mode::Ast;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
@@ -35,9 +36,11 @@ int main(int argc, char **argv) {
             mode = Mode::Semantic;
         } else if (arg == "--ir") {
             mode = Mode::IR;
+        } else if (arg == "--opt") {
+            mode = Mode::Optimized;
         } else if (arg == "--help" || path || arg.empty() || arg.front() == '-') {
             std::cerr << "Usage: " << argv[0]
-                      << " [--lexer | --ast | --symbols | --semantic | --ir] [input.c]\n";
+                      << " [--lexer | --ast | --symbols | --semantic | --ir | --opt] [input.c]\n";
             return arg == "--help" ? 0 : 1;
         } else {
             path = argv[i];
@@ -66,12 +69,17 @@ int main(int argc, char **argv) {
                 result = 1;
             } else if (mode == Mode::Symbols) {
                 analyzer.symbolTable().print(std::cout);
-            } else if (mode == Mode::IR) {
+            } else if (mode == Mode::IR || mode == Mode::Optimized) {
                 IRGenerator generator(tree, analyzer.symbolTable());
-                if (generator.generate()) {
-                    generator.print(std::cout);
-                } else {
+                if (!generator.generate()) {
                     result = 1;
+                } else if (mode == Mode::Optimized) {
+                    Optimizer optimizer(analyzer.symbolTable());
+                    for (const auto &quad : optimizer.optimize(generator.quadruples())) {
+                        std::cout << quad << '\n';
+                    }
+                } else {
+                    generator.print(std::cout);
                 }
             } else {
                 std::cout << "Semantic analysis passed.\n";

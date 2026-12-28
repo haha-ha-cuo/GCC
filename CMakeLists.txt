@@ -16,7 +16,12 @@ add_executable(GCC main.cpp ${BISON_Parser_OUTPUTS} ${FLEX_Lexer_OUTPUTS}
     src/SemanticAnalyzer/SymbolTable.cpp
     src/IRGenerator/IRGenerator.cpp
     src/IRGenerator/ControlFlow.cpp
+    src/IRGenerator/FunctionCall.cpp
     src/IRGenerator/Quadruple.cpp
+    src/Optimizer/Optimizer.cpp
+    src/Optimizer/ConstantFolding.cpp
+    include/Optimizer/Optimizer.h
+    include/Optimizer/ConstantFolding.h
     include/flex/lexer.h
     include/bison/ast.hpp
     include/SemanticAnalyzer/DataType.h
@@ -108,5 +113,12 @@ if(BUILD_TESTING)
     add_ir_test(ir_control ir_control)
     add_ir_test(ir_nested ir_nested)
     add_ir_test(ir_semantic_error undeclared "-DEXPECT_ERROR=Semantic error at line 2: undeclared variable")
-    add_ir_test(ir_unsupported parser "-DEXPECT_ERROR=IR error at line 3: unsupported Call")
+    add_ir_test(ir_calls ir_calls)
+    add_ir_test(ir_io ir_io)
+    add_ir_test(ir_program parser)
+    add_ir_test(ir_invalid_args type_errors "-DEXPECT_ERROR=scanf '%d' expects int[*], got int")
+    foreach(sample IN ITEMS optimize opt_flow opt_effects opt_numbers)
+        add_ir_test(${sample} ${sample} "-DMODE=--opt")
+    endforeach()
+    add_ir_test(opt_error undeclared "-DMODE=--opt" "-DEXPECT_ERROR=undeclared variable")
 endif()

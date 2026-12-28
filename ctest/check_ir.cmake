@@ -1,5 +1,8 @@
 set(base "${CMAKE_CURRENT_LIST_DIR}/${SAMPLE}")
-execute_process(COMMAND "${APP}" --ir "${base}.c"
+if(NOT DEFINED MODE)
+    set(MODE --ir)
+endif()
+execute_process(COMMAND "${APP}" "${MODE}" "${base}.c"
     RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE diagnostics)
 
 if(DEFINED EXPECT_ERROR)
