@@ -1,0 +1,35 @@
+set(source "${CMAKE_CURRENT_LIST_DIR}/${SAMPLE}.c")
+set(binary "${OUTPUT_DIR}/${TEST_NAME}.exe")
+if(EMIT_FILE)
+    # 独立汇编链接 --asm 生成的文件，确保文件本身可以使用。
+    set(assembly "${OUTPUT_DIR}/${TEST_NAME}.s")
+    execute_process(COMMAND "${APP}" --asm "${source}" -o "${assembly}"
+        RESULT_VARIABLE status TIMEOUT 10)
+    if(NOT "${status}" STREQUAL "0")
+        message(FATAL_ERROR "Assembly generation failed for ${source}")
+    endif()
+    execute_process(COMMAND "${CC}" -x assembler "${assembly}" -o "${binary}"
+        RESULT_VARIABLE status TIMEOUT 30)
+else()
+    execute_process(COMMAND "${APP}" --exe "${source}" -o "${binary}"
+        RESULT_VARIABLE status TIMEOUT 30)
+endif()
+if(NOT "${status}" STREQUAL "0")
+    message(FATAL_ERROR "Build failed for ${source}: ${status}")
+endif()
+
+execute_process(COMMAND "${binary}" INPUT_FILE "${CMAKE_CURRENT_LIST_DIR}/assembly.in"
+    RESULT_VARIABLE status OUTPUT_VARIABLE actual ERROR_VARIABLE errors TIMEOUT 5)
+if(NOT "${status}" STREQUAL "${EXIT_CODE}" OR NOT errors STREQUAL "")
+    message(FATAL_ERROR "Expected exit code ${EXIT_CODE}, got ${status}\n${errors}")
+endif()
+if(SAMPLE STREQUAL "assembly")
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/assembly.out" EXPECTED)
+elseif(DEFINED EXPECTED)
+    string(APPEND EXPECTED "\n")
+else()
+    set(EXPECTED "")
+endif()
+if(NOT actual STREQUAL EXPECTED)
+    message(FATAL_ERROR "Expected [${EXPECTED}], got [${actual}]")
+endif()

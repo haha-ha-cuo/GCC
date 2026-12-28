@@ -20,6 +20,11 @@ add_executable(GCC main.cpp ${BISON_Parser_OUTPUTS} ${FLEX_Lexer_OUTPUTS}
     src/IRGenerator/Quadruple.cpp
     src/Optimizer/Optimizer.cpp
     src/Optimizer/ConstantFolding.cpp
+    src/AssemblyGenerator/AssemblyGenerator.cpp
+    src/AssemblyGenerator/Instructions.cpp
+    src/AssemblyGenerator/Output.cpp
+    include/AssemblyGenerator/AssemblyGenerator.h
+    include/AssemblyGenerator/Output.h
     include/Optimizer/Optimizer.h
     include/Optimizer/ConstantFolding.h
     include/flex/lexer.h
@@ -30,7 +35,7 @@ add_executable(GCC main.cpp ${BISON_Parser_OUTPUTS} ${FLEX_Lexer_OUTPUTS}
     include/IRGenerator/IRGenerator.h
     include/IRGenerator/Quadruple.h)
 target_include_directories(GCC PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}")
-target_compile_definitions(GCC PRIVATE WITH_PARSER)
+target_compile_definitions(GCC PRIVATE WITH_PARSER ASSEMBLER_DRIVER="${CMAKE_C_COMPILER}")
 target_compile_features(GCC PRIVATE cxx_std_17)
 
 # 让生成的程序在未配置 CLion 工具链 PATH 的终端也能直接运行。
@@ -121,4 +126,24 @@ if(BUILD_TESTING)
         add_ir_test(${sample} ${sample} "-DMODE=--opt")
     endforeach()
     add_ir_test(opt_error undeclared "-DMODE=--opt" "-DEXPECT_ERROR=undeclared variable")
+
+    if(MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT CMAKE_CROSSCOMPILING)
+        set(native_dir "${CMAKE_CURRENT_SOURCE_DIR}/build/ctest/$<CONFIG>")
+        function(add_native_test name sample exit_code)
+            add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}"
+                "-DAPP=$<TARGET_FILE:GCC>" "-DCC=${CMAKE_C_COMPILER}"
+                "-DOUTPUT_DIR=${native_dir}"
+                "-DTEST_NAME=${name}" "-DSAMPLE=${sample}" "-DEXIT_CODE=${exit_code}" ${ARGN}
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/ctest/check_assembly.cmake")
+        endfunction()
+        add_native_test(asm_standalone assembly 0 "-DEMIT_FILE=ON")
+        add_native_test(exe_calls assembly 0)
+        add_native_test(exe_nested ir_nested 4)
+        add_native_test(exe_expressions ir_calls 97 "-DEXPECTED=97")
+        add_native_test(exe_io parser 0 "-DEXPECTED=15")
+        add_native_test(exe_optimized optimize 15)
+        add_test(NAME exe_no_main COMMAND GCC --exe "${CMAKE_CURRENT_SOURCE_DIR}/ctest/symbols.c"
+            -o "${native_dir}/no_main.exe")
+        set_tests_properties(exe_no_main PROPERTIES WILL_FAIL TRUE)
+    endif()
 endif()

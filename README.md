@@ -1,8 +1,8 @@
-# GCC · C 语言子集编译器前端
+# GCC · C 语言子集编译器
 
 编译原理课程设计，使用 Flex 识别词法单元（Token），用 GNU Bison 解析语法，并用 C++17 构建抽象语法树（AST）。输入一份 C 源文件，默认输出带源码行号的 AST。加上 `--lexer` 可以单独查看 Token 序列。
 
-使用 `--semantic` 检查重复声明、未声明引用、类型错误和循环外的跳转。通过语义检查后，`--symbols` 打印符号表，`--ir` 输出原始四元式，`--opt` 输出优化后的四元式。程序不会执行输入代码，暂未实现汇编输出。
+使用 `--semantic` 检查重复声明、未声明引用、类型错误和循环外的跳转。通过语义检查后，`--symbols` 打印符号表，`--ir` 输出原始四元式，`--opt` 输出优化后的四元式。使用 `--asm` 将优化结果转换为 Windows x64 汇编，或使用 `--exe` 直接生成可执行文件。
 
 ## 参考资料与实现说明
 
@@ -48,7 +48,37 @@ cmake --build cmake-build-debug --target GCC
 .\cmake-build-debug\GCC.exe --opt .\ctest\optimize.c
 ```
 
-命令格式为 `GCC.exe [--lexer | --ast | --symbols | --semantic | --ir | --opt] [input.c]`。省略模式时默认使用 `--ast`，省略文件时从标准输入读取。直接运行后若控制台一直等待输入，请检查是否设置了文件参数。分析成功返回 `0`，文件打开失败或当前模式检测到错误时返回 `1`。诊断信息写入标准错误流。
+命令格式为 `GCC.exe [模式] [input.c] [-o 输出文件]`，使用 `--help` 查看模式。`-o` 用于 `--asm` 和 `--exe`。省略模式时默认使用 `--ast`，省略文件时从标准输入读取。编译成功返回 `0`，打开文件失败或当前模式检测到错误时返回 `1`。诊断信息写入标准错误流。
+
+### 输出目录
+
+CLion 使用 `cmake-build-debug/` 和 `cmake-build-release/` 构建编译器本身。编译器生成的文件默认放在工作目录的 `build/` 下，该目录会自动创建，已加入 Git 忽略规则。建议将工作目录设为项目根目录。从 CLion 的 `cmake-build-*` 目录启动时，默认输出也会放到上一级的 `build/`。
+
+| 命令参数 | 产物 |
+| --- | --- |
+| `--asm ctest/assembly.c` | 保存 `build/assembly.s`，同时在控制台显示汇编 |
+| `--exe ctest/assembly.c` | 生成 `build/assembly.exe` |
+| `--exe ctest/assembly.c -o demo.exe` | 生成 `build/demo.exe` |
+| `--asm ctest/assembly.c -o build/examples/demo.s` | 按指定路径保存，仅写文件 |
+
+省略 `-o` 时使用源文件名，标准输入对应 `a.s` 或 `a.exe`。同名源文件会使用同一输出路径，可用 `-o` 区分。只给文件名时仍放入 `build/`，显式给出目录时按指定路径写入。词法、语法、语义和四元式模式仍输出到控制台。
+
+### 快速生成并运行 EXE
+
+在 CLion 中将工作目录设为项目根目录，**Program arguments** 填入 `--exe ctest/assembly.c`，点击 **Run** 即可生成程序。也可以在项目根目录用 PowerShell 完成编译和运行。
+
+```powershell
+.\cmake-build-debug\GCC.exe --exe .\ctest\assembly.c
+5 | .\build\assembly.exe
+```
+
+[示例程序](ctest/assembly.c) 读入一个 0 到 12 之间的整数。输入 `5` 时，输出如下。
+
+```text
+n=5 factorial=120 calls=5 sum=25 half=2.500000
+```
+
+编译器只生成文件。上面的第二条命令运行生成的程序，程序中的 `scanf` 和 `printf` 在这时执行。
 
 ### 从 Token 到语法树
 
@@ -235,6 +265,39 @@ Semantic error at line 1: undeclared variable 'b'
 
 整数按 32 位有符号数处理。除零、整数溢出或不确定安全的除法保留原运算。优化器不会删除可达的函数调用和全局写入。调用后会清除全局变量以及取过地址的变量的已知值，以免沿用 `scanf` 等调用之前的旧值。当前按函数分别分析，不执行函数内联。
 
+### 从优化后的四元式到汇编
+
+用同一份源码分别查看优化结果、打印汇编和保存汇编。
+
+```powershell
+.\cmake-build-debug\GCC.exe --opt .\ctest\assembly.c
+.\cmake-build-debug\GCC.exe --asm .\ctest\assembly.c
+.\cmake-build-debug\GCC.exe --asm .\ctest\assembly.c -o demo.s
+```
+
+后端直接读取 `Optimizer::optimize()` 返回的四元式，生成 GNU 汇编器支持的 Intel 语法。每条四元式会作为 `#` 注释出现在对应指令之前。下表列出常用的翻译规则。
+
+| 四元式或数据 | 汇编处理 |
+| --- | --- |
+| 全局变量、字符串 | 全局整数放在 `.data`，字符串按字节放在 `.rdata`，程序入口先执行全局初始化 |
+| 局部变量、临时值 | 按符号 ID 区分变量，每次函数调用分配独立栈帧 |
+| 整数运算 | 使用 32 位寄存器，`cdq` 和 `idiv` 计算有符号商与余数 |
+| 比较、条件和循环 | 使用 `cmp`、`setcc`、条件跳转和标签，保留短路求值 |
+| 浮点表达式、类型转换 | 用 SSE2 双精度指令完成运算和整数转换 |
+| 传参和调用 | 遵循 Windows x64 调用约定，前四个整数或指针参数通过寄存器传递，后续参数放在栈上。调用者预留至少 32 字节并保持栈对齐 |
+| 输入输出 | `addr` 用 `lea` 取得变量地址，调用 C 运行库的 `scanf` 和 `printf` |
+
+`--exe` 使用临时汇编文件，并调用构建本项目时由 CMake 选定的 MinGW GCC 或 LLVM-MinGW Clang 完成汇编和链接。工具链接收的是生成的汇编文件。移动工具链后需重新配置并构建项目。生成 EXE 需要定义 `main`，支持无参数或一个整数参数 `argc`。没有 `main` 的源文件仍可用 `--asm` 查看汇编。
+
+如果已将 LLVM-MinGW 加入 `PATH`，可以单独把保存的汇编文件链接成程序。
+
+```powershell
+clang -x assembler .\build\demo.s -o .\build\from-asm.exe
+5 | .\build\from-asm.exe
+```
+
+当前汇编目标为 Windows x64。项目名 `GCC.exe` 与 Windows 下的 `gcc.exe` 同名，手动链接时请使用工具链的绝对路径或上面的 `clang` 命令。
+
 ### 语法错误
 
 [invalid.c](ctest/invalid.c) 第 3 行的 `a = a + ;` 缺少右操作数。执行下面的命令，程序会报告错误并返回 `1`。
@@ -264,7 +327,7 @@ Line 3: syntax error, unexpected ;
 
 | 文件 | 职责 |
 | --- | --- |
-| [main.cpp](main.cpp) | 选择运行模式、打开输入、调用解析器并打印 AST |
+| [main.cpp](main.cpp) | 解析命令行参数，按所选模式依次调用分析、优化和代码生成阶段 |
 | [src/flex/lexer.l](src/flex/lexer.l) | 定义词法规则、处理注释、跟踪行号，提供独立的 Token 输出模式 |
 | [include/flex/lexer.h](include/flex/lexer.h) | 声明 C 扫描器与 C++ 解析器共享的接口 |
 | [src/bison/parser.y](src/bison/parser.y) | 定义文法和运算符优先级，在归约时创建 AST 节点 |
@@ -278,6 +341,9 @@ Line 3: syntax error, unexpected ;
 | [FunctionCall.cpp](src/IRGenerator/FunctionCall.cpp) | 计算实参，生成参数传递、普通函数调用及内置输入输出调用 |
 | [Optimizer.h](include/Optimizer/Optimizer.h) 和 [Optimizer.cpp](src/Optimizer/Optimizer.cpp) | 构建基本块，传播已知值，分析变量活跃性，删除不可达代码和无用赋值 |
 | [ConstantFolding.cpp](src/Optimizer/ConstantFolding.cpp) | 折叠常量运算、类型转换和条件跳转，化简整数表达式 |
+| [AssemblyGenerator.cpp](src/AssemblyGenerator/AssemblyGenerator.cpp) | 布局全局数据、字符串与函数栈帧，生成入口和调用序列 |
+| [Instructions.cpp](src/AssemblyGenerator/Instructions.cpp) | 把优化后的四元式翻译为 Windows x64 指令 |
+| [Output.cpp](src/AssemblyGenerator/Output.cpp) | 输出汇编或调用本机工具链汇编、链接 |
 
 ## 测试与格式化
 
@@ -287,11 +353,13 @@ ctest --output-on-failure
 Pop-Location
 ```
 
-CTest 包含 26 个用例，覆盖词法、语法、作用域、重复声明、语义检查、四元式生成和优化。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c)、[type_errors.c](ctest/type_errors.c) 和 [loop_errors.c](ctest/loop_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
+CTest 包含 26 个前端和优化用例，Windows x64 MinGW 本机构建还会运行 7 个后端用例，共 33 个。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c)、[type_errors.c](ctest/type_errors.c) 和 [loop_errors.c](ctest/loop_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
 
 四元式测试将 `ctest/ir*.c` 和 [parser.c](ctest/parser.c) 的输出与同名 `.expected` 文件逐行比对，覆盖运算、控制流、嵌套调用、参数转换、取地址和格式化输入输出。另外两个用例确认未声明引用和实参类型错误不会产生部分四元式。
 
 优化测试覆盖[四种基本优化](ctest/optimize.c)、[分支与循环](ctest/opt_flow.c)、[函数副作用和输入输出](ctest/opt_effects.c)、[数值边界](ctest/opt_numbers.c)，并检查语义错误能否阻止优化输出。
+
+[后端测试](ctest/check_assembly.cmake) 分别验证保存 `.s` 后单独链接和通过 `--exe` 一键生成程序的流程。测试产物按配置存放在 `build/ctest/Debug/` 和 `build/ctest/Release/`。测试会运行生成的 EXE 并检查输出及退出码，覆盖递归、栈上传参、全局变量、循环和输入输出。
 
 CMake 找到 `clang-format` 后会提供以下两个可选目标。它们使用 [.clang-format](.clang-format) 中的规则，只处理手写的 C/C++ 文件，跳过词法和文法规则、生成文件及测试输入。
 
