@@ -15,6 +15,7 @@ add_executable(GCC main.cpp ${BISON_Parser_OUTPUTS} ${FLEX_Lexer_OUTPUTS}
     src/SemanticAnalyzer/TypeCheck.cpp
     src/SemanticAnalyzer/SymbolTable.cpp
     src/IRGenerator/IRGenerator.cpp
+    src/IRGenerator/ControlFlow.cpp
     src/IRGenerator/Quadruple.cpp
     include/flex/lexer.h
     include/bison/ast.hpp
@@ -89,7 +90,7 @@ if(BUILD_TESTING)
 
     add_test(NAME semantic_valid COMMAND GCC --semantic "${CMAKE_CURRENT_SOURCE_DIR}/ctest/semantic.c")
     add_test(NAME semantic_io COMMAND GCC --semantic "${CMAKE_CURRENT_SOURCE_DIR}/ctest/parser.c")
-    foreach(sample IN ITEMS undeclared type_errors)
+    foreach(sample IN ITEMS undeclared type_errors loop_errors)
         add_test(NAME semantic_${sample} COMMAND "${CMAKE_COMMAND}"
             "-DAPP=$<TARGET_FILE:GCC>" "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/ctest/${sample}.c"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/ctest/check_semantic.cmake")
@@ -102,6 +103,10 @@ if(BUILD_TESTING)
     endfunction()
     add_ir_test(ir_scopes ir)
     add_ir_test(ir_arithmetic ir_arithmetic)
+    add_ir_test(ir_relations ir_relations)
+    add_ir_test(ir_logic ir_logic)
+    add_ir_test(ir_control ir_control)
+    add_ir_test(ir_nested ir_nested)
     add_ir_test(ir_semantic_error undeclared "-DEXPECT_ERROR=Semantic error at line 2: undeclared variable")
-    add_ir_test(ir_unsupported symbols "-DEXPECT_ERROR=IR error at line 9: unsupported For")
+    add_ir_test(ir_unsupported parser "-DEXPECT_ERROR=IR error at line 3: unsupported Call")
 endif()

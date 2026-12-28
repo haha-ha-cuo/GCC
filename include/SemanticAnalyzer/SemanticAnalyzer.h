@@ -24,7 +24,7 @@ class SemanticAnalyzer {
     const AstNode *currentFunction = nullptr;
 
     void visit(AstNode &node, const AstNode *parent = nullptr,
-               DataType declaredType = DataType::Unknown);
+               DataType declaredType = DataType::Unknown, bool inLoop = false);
     void enterNode(AstNode &node, DataType declaredType);
     void exitNode(AstNode &node);
     void declare(AstNode &name, DataType type, SymbolKind kind,

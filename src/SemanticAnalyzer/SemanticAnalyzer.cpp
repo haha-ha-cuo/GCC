@@ -20,7 +20,8 @@ bool SemanticAnalyzer::analyze() {
     return errors == 0;
 }
 
-void SemanticAnalyzer::visit(AstNode &node, const AstNode *parent, DataType declaredType) {
+void SemanticAnalyzer::visit(AstNode &node, const AstNode *parent, DataType declaredType,
+                             bool inLoop) {
     // 函数参数与最外层函数体共享作用域，只有嵌套块另开作用域。
     const bool functionBody = node.kind == "Block" && parent && parent->kind == "Function";
     node.inferredType = DataType::Unknown;
@@ -31,13 +32,20 @@ void SemanticAnalyzer::visit(AstNode &node, const AstNode *parent, DataType decl
         enterNode(node, declaredType);
     }
 
+    if (node.kind == "While" || node.kind == "DoWhile" || node.kind == "For") {
+        inLoop = true;
+    } else if (!inLoop && (node.kind == "Break" || node.kind == "Continue")) {
+        const std::string keyword = node.kind == "Break" ? "break" : "continue";
+        error(node, "'" + keyword + "' outside a loop");
+    }
+
     for (std::size_t i = 0; i < node.children.size(); ++i) {
         // 声明的名字由 declare 处理，调用的函数名由 checkCall 处理。
         if ((i == 1 && (node.kind == "Function" || node.kind == "Parameter")) ||
             (i == 0 && (node.kind == "Variable" || node.kind == "Call"))) {
             continue;
         }
-        visit(*node.children[i], &node, declaredType);
+        visit(*node.children[i], &node, declaredType, inLoop);
     }
 
     // 子表达式的类型已经确定，可以检查当前节点。

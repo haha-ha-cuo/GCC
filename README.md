@@ -2,7 +2,7 @@
 
 编译原理课程设计，使用 Flex 识别词法单元（Token），用 GNU Bison 解析语法，并用 C++17 构建抽象语法树（AST）。输入一份 C 源文件，默认输出带源码行号的 AST。加上 `--lexer` 可以单独查看 Token 序列。
 
-使用 `--semantic` 检查重复声明、未声明引用和类型错误。通过语义检查后，`--symbols` 可以打印符号表，`--ir` 可以生成声明、赋值和算术表达式的四元式。程序不会执行输入代码，暂未实现优化和汇编输出。
+使用 `--semantic` 检查重复声明、未声明引用、类型错误和循环外的跳转。通过语义检查后，`--symbols` 可以打印符号表，`--ir` 可以为声明、赋值、表达式、分支和循环生成四元式。程序不会执行输入代码，暂未实现优化和汇编输出。
 
 ## 参考资料与实现说明
 
@@ -42,6 +42,7 @@ cmake --build cmake-build-debug --target GCC
 .\cmake-build-debug\GCC.exe --symbols .\ctest\symbols.c
 .\cmake-build-debug\GCC.exe --semantic .\ctest\semantic.c
 .\cmake-build-debug\GCC.exe --ir .\ctest\ir.c
+.\cmake-build-debug\GCC.exe --ir .\ctest\ir_control.c
 ```
 
 命令格式为 `GCC.exe [--lexer | --ast | --symbols | --semantic | --ir] [input.c]`。省略模式时默认使用 `--ast`，省略文件时从标准输入读取。直接运行后若控制台一直等待输入，请检查是否设置了文件参数。分析成功返回 `0`，文件打开失败或当前模式检测到错误时返回 `1`。诊断信息写入标准错误流。
@@ -140,7 +141,38 @@ Semantic error at line 1: undeclared variable 'b'
 
 - 有初值的声明直接生成赋值，无初值的声明生成 `decl`。支持连续赋值、算术运算、按位与和异或、一元正负号及前后缀自增自减。数值转换用 `cast` 表示。
 - `func` 和 `end` 标记函数边界，`param` 标记形参，`return` 记录返回值。可以通过 `IRGenerator::quadruples()` 读取生成的四元式序列。
-- 当前 `--ir` 只支持顺序执行的代码。遇到分支、循环、关系和逻辑运算、取地址或函数调用（包括输入输出）时，会报告所在行并返回 `1`，不会打印部分结果。这些语法仍可用 `--ast` 或 `--semantic` 分析。
+- 遇到取地址或函数调用（包括输入输出）时，`--ir` 会报告所在行并返回 `1`，不会打印部分结果。这些语法仍可用 `--ast` 或 `--semantic` 分析。
+
+### 关系运算与短路求值
+
+在 CLion 中用 `--ir ctest/ir_relations.c` 查看 `==`、`!=`、`<`、`<=`、`>`、`>=` 和 `!` 的四元式。比较和逻辑表达式的结果为整数 `0` 或 `1`。整数和浮点数比较时，先把整数提升为 `double`，再比较两个值。
+
+用 `--ir ctest/ir_logic.c` 查看[短路示例](ctest/ir_logic.c)的[完整输出](ctest/ir_logic.expected)。其中 `int a = 0 && i++;` 的前几条指令为
+
+```text
+(jnz, 0, _, L4)
+(jmp, _, _, L2)
+(label, _, _, L4)
+(=, i#1, _, t1)
+(+, i#1, 1, i#1)
+```
+
+`label` 标记跳转位置，`jnz` 在操作数非零时跳转，`jmp` 无条件跳转。这里左侧是 `0`，第一条跳转不会发生，第二条会跳到假分支 `L2`，跳过 `L4` 处的自增。对于 `1 || i++`，左侧已为真，直接跳到真分支。两次短路后 `i` 仍为 `0`。
+
+`generateCondition` 为每个条件接收真、假两个跳转目标，遇到 `!` 时交换目标。`generateLogicalValue` 把短路表达式的真假结果写入同一个临时变量，供赋值、算术运算或返回语句使用。
+
+### 分支和循环
+
+在 CLion 中将 **Program arguments** 设为 `--ir ctest/ir_control.c`。对照[源码](ctest/ir_control.c)和[四元式](ctest/ir_control.expected)，可以看到 `if/else`、`for`、`while` 和 `do/while` 如何共用条件跳转。按这些指令执行，`sum` 在三个循环结束后依次为 `9`、`4`、`5`。程序本身只打印四元式。
+
+| 语句 | 执行顺序 | `continue` 的目标 |
+| --- | --- | --- |
+| `if/else` | 条件成立时执行真分支并跳过假分支。省略 `else` 时，条件为假直接跳到结束位置 | 使用所在循环的目标 |
+| `while` | 先判断条件，成立时执行循环体 | 循环头的条件判断 |
+| `do/while` | 先执行循环体，再判断条件 | 循环尾的条件判断 |
+| `for` | 初始化一次，随后重复判断条件、执行循环体、执行步进表达式 | 步进表达式，省略步进时直接判断条件 |
+
+用 `--ir ctest/ir_nested.c` 查看[嵌套循环](ctest/ir_nested.c)。内层 `for (;;)` 省略了条件，默认一直执行，直到 `break` 跳出内层循环。每一层循环都有自己的跳转目标，退出内层后，外层的 `break` 和 `continue` 仍指向外层目标。语义分析会拒绝[循环外的跳转](ctest/loop_errors.c)。
 
 ### 语法错误
 
@@ -180,7 +212,8 @@ Line 3: syntax error, unexpected ;
 | [DataType.h](include/SemanticAnalyzer/DataType.h) 和 [TypeCheck.cpp](src/SemanticAnalyzer/TypeCheck.cpp) | 定义类型，解析标识符，检查运算、类型转换和函数调用 |
 | [SymbolTable.h](include/SemanticAnalyzer/SymbolTable.h) 和 [SymbolTable.cpp](src/SemanticAnalyzer/SymbolTable.cpp) | 用作用域栈管理当前可见的名称，按声明顺序保留所有符号 |
 | [Quadruple.h](include/IRGenerator/Quadruple.h) 和 [Quadruple.cpp](src/IRGenerator/Quadruple.cpp) | 定义四元式及其打印格式 |
-| [IRGenerator.h](include/IRGenerator/IRGenerator.h) 和 [IRGenerator.cpp](src/IRGenerator/IRGenerator.cpp) | 按源码顺序处理语句，按后序生成表达式中间代码 |
+| [IRGenerator.h](include/IRGenerator/IRGenerator.h) 和 [IRGenerator.cpp](src/IRGenerator/IRGenerator.cpp) | 按源码顺序处理语句，生成表达式四元式和短路跳转 |
+| [ControlFlow.cpp](src/IRGenerator/ControlFlow.cpp) | 为分支和循环生成标签与跳转，向循环体传递 `break` 和 `continue` 的目标 |
 
 ## 测试与格式化
 
@@ -190,9 +223,9 @@ ctest --output-on-failure
 Pop-Location
 ```
 
-CTest 包含 13 个用例，覆盖词法、语法、作用域、重复声明、语义检查和四元式生成。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c) 和 [type_errors.c](ctest/type_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
+CTest 包含 18 个用例，覆盖词法、语法、作用域、重复声明、语义检查和四元式生成。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c)、[type_errors.c](ctest/type_errors.c) 和 [loop_errors.c](ctest/loop_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
 
-[ir.c](ctest/ir.c) 和 [ir_arithmetic.c](ctest/ir_arithmetic.c) 的输出与同名 `.expected` 文件逐行比对。另外两个用例确认语义错误或暂不支持的语句不会产生部分四元式。
+四元式测试将 [ir.c](ctest/ir.c)、[ir_arithmetic.c](ctest/ir_arithmetic.c)、[ir_relations.c](ctest/ir_relations.c)、[ir_logic.c](ctest/ir_logic.c)、[ir_control.c](ctest/ir_control.c) 和 [ir_nested.c](ctest/ir_nested.c) 的输出与同名 `.expected` 文件逐行比对。另外两个用例确认语义错误或暂不支持的语句不会产生部分四元式。
 
 CMake 找到 `clang-format` 后会提供以下两个可选目标。它们使用 [.clang-format](.clang-format) 中的规则，只处理手写的 C/C++ 文件，跳过词法和文法规则、生成文件及测试输入。
 
