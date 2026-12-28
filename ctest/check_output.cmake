@@ -3,12 +3,12 @@ if(NOT DEFINED MODE)
     set(MODE --ir)
 endif()
 execute_process(COMMAND "${APP}" "${MODE}" "${base}.c"
-    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE diagnostics)
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE diagnostics ENCODING UTF-8)
 
 if(DEFINED EXPECT_ERROR)
     if(NOT "${status}" STREQUAL "1" OR NOT output STREQUAL "" OR
        NOT diagnostics MATCHES "${EXPECT_ERROR}")
-        message(FATAL_ERROR "Expected ${EXPECT_ERROR} and no IR, got:\n${diagnostics}${output}")
+        message(FATAL_ERROR "Expected ${EXPECT_ERROR} and no output, got:\n${diagnostics}${output}")
     endif()
 else()
     file(READ "${base}.expected" expected)

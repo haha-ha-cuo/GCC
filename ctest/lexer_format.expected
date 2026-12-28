@@ -1,0 +1,29 @@
+单词            词素            属性
+VOID            void
+MAIN            main
+LP              (
+RP              )
+LBRACE          {
+TYPE            int
+ID              a               1
+SEMICOLON       ;
+FOR             for
+LP              (
+TYPE            int
+ID              i               2
+ASSIGN          =
+NUMBER          0               0
+SEMICOLON       ;
+ID              i               2
+LESS            <
+NUMBER          3               3
+SEMICOLON       ;
+RP              )
+LBRACE          {
+ID              i               2
+ASSIGN          =
+ID              i               2
+ADD             +
+NUMBER          1               1
+RBRACE          }
+RBRACE          }

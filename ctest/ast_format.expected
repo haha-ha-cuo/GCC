@@ -1,0 +1,37 @@
+└─Program:29
+   ├─Function Definition:11
+   │  ├─Function Declaration:7
+   │  │  ├─Var Declaration:2
+   │  │  │  ├─Type Specifier:0  int
+   │  │  │  └─ID Declaration:1  func
+   │  │  └─Parameter Declaration:6
+   │  │     └─Var Declaration:5
+   │  │        ├─Type Specifier:3  int
+   │  │        └─ID Declaration:4  a
+   │  └─CompoundK statement:10
+   │     ├─Expr:8  op:v++
+   │     │  └─ID Declaration:4  a
+   │     └─Return statement:9  return
+   │        └─ID Declaration:4  a
+   └─Function Definition:28
+      ├─Main Declaration:13
+      │  └─Type Specifier:12  int
+      └─CompoundK statement:27
+         ├─Var Declaration:18
+         │  ├─Type Specifier:14  int
+         │  ├─Expr:16  op:=
+         │  │  ├─ID Declaration:4  a
+         │  │  └─Const Declaration:15  35
+         │  └─ID Declaration:17  i
+         ├─RepeatK statement:25  while
+         │  ├─Expr:20  op:>
+         │  │  ├─ID Declaration:4  a
+         │  │  └─Const Declaration:19  0
+         │  └─CompoundK statement:24
+         │     └─Expr:23  op:=
+         │        ├─ID Declaration:4  a
+         │        └─Expr:22  op:-
+         │           ├─ID Declaration:4  a
+         │           └─Const Declaration:21  1
+         └─WriteK statement:26  print
+            └─ID Declaration:4  a

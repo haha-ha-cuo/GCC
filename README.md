@@ -1,6 +1,6 @@
 # GCC · C 语言子集编译器
 
-编译原理课程设计，使用 Flex 识别词法单元（Token），用 GNU Bison 解析语法，并用 C++17 构建抽象语法树（AST）。输入一份 C 源文件，默认输出带源码行号的 AST。加上 `--lexer` 可以单独查看 Token 序列。
+编译原理课程设计，使用 Flex 识别词法单元（Token），用 GNU Bison 解析语法，并用 C++17 构建抽象语法树（AST）。输入一份 C 源文件，默认输出带节点编号的树形图。加上 `--lexer` 可以单独查看单词、词素和属性。
 
 使用 `--semantic` 检查重复声明、未声明引用、类型错误和循环外的跳转。通过语义检查后，`--symbols` 打印符号表，`--ir` 输出原始四元式，`--opt` 输出优化后的四元式。使用 `--asm` 将优化结果转换为 Windows x64 汇编，或使用 `--exe` 直接生成可执行文件。
 
@@ -22,7 +22,7 @@
 1. 在 CLion 中打开仓库根目录，等待 [CMakeLists.txt](CMakeLists.txt) 加载完成。
 2. 在 **Settings → Build, Execution, Deployment → CMake** 中检查 [CMake 配置](https://www.jetbrains.com/help/clion/cmake-profile.html)。首次运行只需 Debug，发布时再添加 Release。
 3. 在 **Run → Edit Configurations** 中选择 `GCC`，将 **Working directory** 设为项目根目录，**Program arguments** 填入 `--ast ctest/parser.c`。
-4. 点击 **Run**。控制台应打印以 `Program` 开头的语法树。改用 `--lexer ctest/test.p` 可查看词法分析结果。
+4. 点击 **Run**。控制台应打印以 `└─Program` 开头的语法树。改用 `--lexer ctest/lexer_format.c` 可查看上机示例的词法分析结果。
 
 | 配置 | 构建目录 | 本项目验证过的工具链 |
 | --- | --- | --- |
@@ -82,36 +82,45 @@ n=5 factorial=120 calls=5 sum=25 half=2.500000
 
 ### 从 Token 到语法树
 
-对同一行声明分别运行两种模式，就能看到表达式的优先级如何体现在树中。
+`--lexer` 按[词法分析器上机要求](docs/词法分析器上机要求.pdf)每行输出一个词。标识符按首次出现顺序从 1 编号，重复出现时沿用原编号。数字的词素保留原写法，属性显示数值，例如 `0x10` 的属性为 `16`。其他单词的属性留空。
 
 ```powershell
 'int x = 2 + 3 * 4;' | .\cmake-build-debug\GCC.exe --lexer
 ```
 
 ```text
-(INT, "int") (ID, "x") (ASSIGN, "=") (NUM, "2") (ADD, "+")
-(NUM, "3") (MUL, "*") (NUM, "4") (SEMICOLON, ";")
+单词            词素            属性
+TYPE            int
+ID              x               1
+ASSIGN          =
+NUMBER          2               2
+ADD             +
+NUMBER          3               3
+MUL             *
+NUMBER          4               4
+SEMICOLON       ;
 ```
+
+`--ast` 使用[语法分析器要求](docs/语法分析器要求.pdf)第二页的树形图。对同一行声明运行语法分析，可以看到运算符优先级。
 
 ```powershell
 'int x = 2 + 3 * 4;' | .\cmake-build-debug\GCC.exe --ast
 ```
 
 ```text
-Program  [line 1]
-  Declaration  [line 1]
-    Type int  [line 1]
-    Declarators  [line 1]
-      Variable  [line 1]
-        Identifier x  [line 1]
-        Binary +  [line 1]
-          Number 2  [line 1]
-          Binary *  [line 1]
-            Number 3  [line 1]
-            Number 4  [line 1]
+└─Program:9
+   └─Var Declaration:8
+      ├─Type Specifier:0  int
+      └─Expr:7  op:=
+         ├─ID Declaration:1  x
+         └─Expr:6  op:+
+            ├─Const Declaration:2  2
+            └─Expr:5  op:*
+               ├─Const Declaration:3  3
+               └─Const Declaration:4  4
 ```
 
-`Binary *` 是 `Binary +` 的右子节点，因此解析结果对应 `2 + (3 * 4)`。每层缩进两个空格，方括号标注节点所在的源文件行号。
+`Expr:5  op:*` 是加法的右子节点，因此解析结果对应 `2 + (3 * 4)`。节点按后序从 0 编号，同名标识符共用一个展示编号。要区分不同作用域的同名变量，请查看 `--symbols`。若中文或树形分支显示异常，请将控制台编码设为 UTF-8。
 
 ### 查看符号表
 
@@ -331,6 +340,7 @@ Line 3: syntax error, unexpected ;
 | [src/flex/lexer.l](src/flex/lexer.l) | 定义词法规则、处理注释、跟踪行号，提供独立的 Token 输出模式 |
 | [include/flex/lexer.h](include/flex/lexer.h) | 声明 C 扫描器与 C++ 解析器共享的接口 |
 | [src/bison/parser.y](src/bison/parser.y) | 定义文法和运算符优先级，在归约时创建 AST 节点 |
+| [src/bison/AstPrinter.cpp](src/bison/AstPrinter.cpp) | 合并展示时的辅助节点，分配编号并打印树形图 |
 | [include/bison/ast.hpp](include/bison/ast.hpp) | 管理节点的生命周期，保存节点类型、值、行号、子节点和符号绑定 |
 | [SemanticAnalyzer.h](include/SemanticAnalyzer/SemanticAnalyzer.h) 和 [SemanticAnalyzer.cpp](src/SemanticAnalyzer/SemanticAnalyzer.cpp) | 深度优先遍历 AST，登记声明、检查语句并维护作用域 |
 | [DataType.h](include/SemanticAnalyzer/DataType.h) 和 [TypeCheck.cpp](src/SemanticAnalyzer/TypeCheck.cpp) | 定义类型，解析标识符，检查运算、类型转换和函数调用 |
@@ -353,7 +363,7 @@ ctest --output-on-failure
 Pop-Location
 ```
 
-CTest 包含 26 个前端和优化用例，Windows x64 MinGW 本机构建还会运行 7 个后端用例，共 33 个。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c)、[type_errors.c](ctest/type_errors.c) 和 [loop_errors.c](ctest/loop_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
+CTest 包含 28 个前端和优化用例，Windows x64 MinGW 本机构建还会运行 7 个后端用例，共 35 个。[词法表格](ctest/lexer_format.expected)和[语法树](ctest/ast_format.expected)测试逐行核对两种输出。[semantic.c](ctest/semantic.c) 和 [parser.c](ctest/parser.c) 验证递归调用、表达式和输入输出。[undeclared.c](ctest/undeclared.c)、[type_errors.c](ctest/type_errors.c) 和 [loop_errors.c](ctest/loop_errors.c) 用行尾注释标明预期错误，测试会逐行核对诊断并检查退出码。
 
 四元式测试将 `ctest/ir*.c` 和 [parser.c](ctest/parser.c) 的输出与同名 `.expected` 文件逐行比对，覆盖运算、控制流、嵌套调用、参数转换、取地址和格式化输入输出。另外两个用例确认未声明引用和实参类型错误不会产生部分四元式。
 

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <deque>
 #include <initializer_list>
+#include <iosfwd>
 #include <optional>
 #include <string>
 #include <vector>
@@ -23,6 +24,8 @@ struct AstNode {
         return this;
     }
 };
+
+void printTree(std::ostream &out, const AstNode &root);
 
 // 语法树统一持有节点。deque 尾部插入不会使 Bison 栈中已有的节点指针失效。
 struct SyntaxTree {

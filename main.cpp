@@ -10,19 +10,7 @@
 #include <cstdio>
 #include <exception>
 #include <iostream>
-#include <string>
 #include <string_view>
-
-static void printTree(const AstNode &node, int depth = 0) {
-    std::cout << std::string(depth * 2, ' ') << node.kind;
-    if (!node.value.empty()) {
-        std::cout << ' ' << node.value;
-    }
-    std::cout << "  [line " << node.line << "]\n";
-    for (const auto *child : node.children) {
-        printTree(*child, depth + 1);
-    }
-}
 
 enum class Mode { Lexer, Ast, Symbols, Semantic, IR, Optimized, Assembly, Executable };
 
@@ -34,7 +22,7 @@ static int compile(Mode mode, const char *input, const char *output) {
     if (yyparse(&tree) != 0 || errorCount != 0)
         return 1;
     if (mode == Mode::Ast) {
-        printTree(*tree.root);
+        printTree(std::cout, *tree.root);
         return 0;
     }
 

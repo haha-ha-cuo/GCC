@@ -2,7 +2,10 @@
 
 %{
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <math.h>
 
 #ifdef WITH_PARSER
 #include "flex/lexer.h"
@@ -116,13 +119,14 @@ static void reportError(int line, const char *message, const char *text) {
     ++errorCount;
 }
 
+/* 上机报告中的单词名与 Bison 的内部 Token 分开，main 仍按 ID 交给语法分析器。 */
 static const char *tokenName(int token) {
     switch (token) {
         case ID:        return "ID";
-        case NUM:       return "NUM";
+        case NUM:       return "NUMBER";
         case STRING:    return "STRING";
         case ERRORCHAR: return "ERRORCHAR";
-        case INT:       return "INT";
+        case INT:       return "TYPE";
         case VOID:      return "VOID";
         case IF:        return "IF";
         case ELSE:      return "ELSE";
@@ -132,12 +136,12 @@ static const char *tokenName(int token) {
         case BREAK:     return "BREAK";
         case CONTINUE:  return "CONTINUE";
         case RETURN:    return "RETURN";
-        case LT:        return "LT";
-        case LE:        return "LE";
-        case GT:        return "GT";
-        case GE:        return "GE";
-        case EQ:        return "EQ";
-        case NE:        return "NE";
+        case LT:        return "LESS";
+        case LE:        return "LESS_EQUAL";
+        case GT:        return "GREATER";
+        case GE:        return "GREATER_EQUAL";
+        case EQ:        return "EQUAL";
+        case NE:        return "NOT_EQUAL";
         case ASSIGN:    return "ASSIGN";
         case ADD:       return "ADD";
         case SUB:       return "SUB";
@@ -151,8 +155,8 @@ static const char *tokenName(int token) {
         case OR:        return "OR";
         case NOT:       return "NOT";
         case AMPERSAND: return "AMPERSAND";
-        case LPAREN:    return "LPAREN";
-        case RPAREN:    return "RPAREN";
+        case LPAREN:    return "LP";
+        case RPAREN:    return "RP";
         case LBRACE:    return "LBRACE";
         case RBRACE:    return "RBRACE";
         case COMMA:     return "COMMA";
@@ -161,29 +165,72 @@ static const char *tokenName(int token) {
     }
 }
 
-static void writeout(int token) {
-    fprintf(yyout, "(%s, \"", tokenName(token));
-    for (int i = 0; i < yyleng; ++i) {
-        if (yytext[i] == '"' || yytext[i] == '\\') {
-            fputc('\\', yyout);
-        }
-        fputc(yytext[i], yyout);
+/* 词法阶段无需源程序符合文法。同一词素复用首次出现时的编号。 */
+typedef struct Identifier {
+    struct Identifier *next;
+    unsigned long id;
+    char name[];
+} Identifier;
+
+static unsigned long identifierId(Identifier **head) {
+    for (Identifier *item = *head; item; item = item->next) {
+        if (strcmp(item->name, yytext) == 0) return item->id;
     }
-    fputs("\")", yyout);
+    Identifier *item = malloc(sizeof(*item) + yyleng + 1);
+    if (!item) return 0;
+    item->id = *head ? (*head)->id + 1 : 1;
+    memcpy(item->name, yytext, yyleng + 1);
+    item->next = *head;
+    *head = item;
+    return item->id;
+}
+
+static void writeNumber(void) {
+    const int hex = yytext[0] == '0' && (yytext[1] == 'x' || yytext[1] == 'X');
+    errno = 0;
+    if (hex || !strpbrk(yytext, ".eE")) {
+        const unsigned long long value = strtoull(yytext, NULL, hex ? 16 : 10);
+        if (!errno) {
+            fprintf(yyout, "%llu", value);
+            return;
+        }
+    } else {
+        const double value = strtod(yytext, NULL);
+        if (!errno && isfinite(value)) {
+            fprintf(yyout, "%.15g", value);
+            return;
+        }
+    }
+    fputs(yytext, yyout);
 }
 
 int dumpTokens(void) {
+    Identifier *identifiers = NULL;
     int token;
-    int count = 0;
+    if (!yyout) yyout = stdout;
+    fputs("单词            词素            属性\n", yyout);
     while ((token = yylex()) != 0) {
-        if (count > 0) {
-            fputc(count % 5 == 0 ? '\n' : ' ', yyout);
+        const int isMain = token == ID && strcmp(yytext, "main") == 0;
+        fprintf(yyout, "%-14s  ", isMain ? "MAIN" : tokenName(token));
+        if (token == ID && !isMain) {
+            unsigned long id = identifierId(&identifiers);
+            if (!id) {
+                reportError(lineNumber, "cannot store identifier", yytext);
+                break;
+            }
+            fprintf(yyout, "%-14s  %lu", yytext, id);
+        } else if (token == NUM) {
+            fprintf(yyout, "%-14s  ", yytext);
+            writeNumber();
+        } else {
+            fputs(yytext, yyout);
         }
-        writeout(token);
-        ++count;
-    }
-    if (count > 0) {
         fputc('\n', yyout);
+    }
+    while (identifiers) {
+        Identifier *next = identifiers->next;
+        free(identifiers);
+        identifiers = next;
     }
     if (errorCount > 0) {
         fprintf(stderr, "%d lexical error(s)\n", errorCount);
